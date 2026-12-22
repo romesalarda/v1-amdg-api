@@ -1,0 +1,96 @@
+name: CI
+
+# Phase 2a quality gates. Separate from deploy.yaml on purpose: nothing here can trigger a deploy.
+
+on:
+  push:
+    branches: [main, staging]
+  pull_request:
+    branches: [main, staging]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Baseline run on the target Python with DEBUG=False (production-like settings).
+  # Failures are recorded in migration/baseline.md and are not fixed here, so the job reports
+  # but does not fail the workflow yet.
+  tests-py313:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+
+    # Throwaway services; nothing here is a real secret.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: amdg_test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      SECRET_KEY: test-secret-key-for-ci-only-not-for-production
+      DEBUG: "False"
+      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      USE_POSTGRES: "True"
+      DB_ENGINE: django.db.backends.postgresql
+      DB_NAME: amdg_test_db
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_HOST: localhost
+      DB_PORT: "5432"
+      USE_S3: "False"
+      REDIS_HOST: localhost
+      REDIS_PORT: "6379"
+      CELERY_BROKER_URL: redis://localhost:6379/1
+      CORS_ALLOWED_ORIGINS: http://localhost:3000
+      CORS_ALLOW_ALL_ORIGINS: "False"
+      CSRF_TRUSTED_ORIGINS: http://localhost:3000
+      EMAIL_BACKEND: django.core.mail.backends.console.EmailBackend
+      STRIPE_TEST_MODE: "True"
+      # Fake values: tests mock the Stripe API but still need these to be non-empty
+      STRIPE_SECRET_KEY_TEST: sk_test_ci_fake
+      STRIPE_PUBLISHABLE_KEY_TEST: pk_test_ci_fake
+      STRIPE_WEBHOOK_SECRET: whsec_ci_fake
+      SENTRY_ENABLED: "False"
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpq-dev
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      # Sequential: --parallel aborts with an unpicklable-result error when tests fail under DEBUG=False.
+      - name: Run Django tests
+        run: python manage.py test --noinput
