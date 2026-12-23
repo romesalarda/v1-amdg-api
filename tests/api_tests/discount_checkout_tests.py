@@ -526,7 +526,7 @@ class CheckoutWithDiscountCodeMetadataTests(DiscountCheckoutTestCase):
         """Helper: run a full checkout with the given code and return the payment."""
         intent = self._create_booking_intent()
 
-        with patch('apps.bookings.services.checkout_finaliser.BookingCheckoutFinaliser.finalize_for_bank_transfer') as mock_finalize:
+        with patch('apps.bookings.services.checkout_finaliser.finalize_for_bank_transfer') as mock_finalize:
             mock_finalize.return_value = {'booking': None}
             with patch('apps.payments.models.payments.Payment.transition_to'):
                 response = self.client.post(

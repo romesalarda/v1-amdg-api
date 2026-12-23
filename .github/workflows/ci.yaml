@@ -93,4 +93,4 @@ jobs:
 
       # Sequential: --parallel aborts with an unpicklable-result error when tests fail under DEBUG=False.
       - name: Run Django tests
-        run: python manage.py test --noinput
+        run: python manage.py test --noinput --settings=core.test_settings
