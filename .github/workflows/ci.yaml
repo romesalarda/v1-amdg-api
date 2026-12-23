@@ -16,11 +16,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Baseline run on the target Python with DEBUG=False (production-like settings).
+  # Baseline run on the target Python (3.13) and the Dockerfile/minimum Python (3.10) with DEBUG=False (production-like settings).
   # Failures are recorded in migration/baseline.md and are not fixed here, so the job reports
   # but does not fail the workflow yet.
-  tests-py313:
+  tests:
+    name: tests (py${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13", "3.10"]
     timeout-minutes: 45
     continue-on-error: true
 
@@ -82,7 +87,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python-version }}
           cache: pip
 
       - name: Install system dependencies
