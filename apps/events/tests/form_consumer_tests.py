@@ -119,13 +119,14 @@ class EventFormConsumerAuthTest(EventFormConsumerTestBase):
 
 class EventFormConsumerBroadcastTest(EventFormConsumerTestBase):
     async def _connect_and_auth(self):
-        """Connect, authenticate, and drain presence.list. Returns communicator."""
+        """Connect, authenticate, and drain presence.list and user.joined. Returns communicator."""
         token = _get_token(self.owner)
         comm = self._communicator()
         await comm.connect()
         await comm.send_json_to({'type': 'authenticate', 'token': token})
         await comm.receive_json_from(timeout=5)  # authenticated
         await comm.receive_json_from(timeout=5)  # presence.list
+        await comm.receive_json_from(timeout=5)  # user.joined
         return comm
 
     async def test_receives_form_event_broadcast(self):
