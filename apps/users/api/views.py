@@ -1,12 +1,14 @@
 """
 Health check views for monitoring and load balancing.
 """
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from django.db import connection
 from django.core.cache import cache
 from django.conf import settings
+from django.middleware.csrf import get_token
+from django.views.decorators.csrf import ensure_csrf_cookie
 from drf_spectacular.utils import extend_schema
 
 
@@ -56,3 +58,26 @@ def health_check(request):
     
     status_code = 200 if health_status['status'] == 'healthy' else 503
     return Response(health_status, status=status_code)
+
+
+@extend_schema(
+    summary="Get CSRF token",
+    description=(
+        "Sets the csrftoken cookie and returns the token in the body so a "
+        "split-host SPA (app.* -> api.*) can send it as X-CSRFToken."
+    ),
+    responses={
+        200: {
+            'type': 'object',
+            'properties': {'csrfToken': {'type': 'string'}},
+        },
+    },
+    tags=['Authentication'],
+)
+@ensure_csrf_cookie
+@api_view(['GET'])
+@authentication_classes([])
+@permission_classes([AllowAny])
+def csrf_token(request):
+    """Return the current CSRF token and ensure the csrftoken cookie is set."""
+    return Response({'csrfToken': get_token(request)})

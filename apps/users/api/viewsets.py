@@ -17,11 +17,16 @@ from typing import Any, Dict, Optional
 
 from rest_framework import viewsets, status, permissions, filters
 from rest_framework.pagination import PageNumberPagination
-from rest_framework.decorators import action, api_view, permission_classes as permission_classes_decorator
+from rest_framework.decorators import (
+    action, api_view, authentication_classes as authentication_classes_decorator,
+    permission_classes as permission_classes_decorator,
+)
 from rest_framework.response import Response
+from rest_framework.authentication import CSRFCheck
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from rest_framework_simplejwt.tokens import RefreshToken
-from rest_framework.exceptions import PermissionDenied
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework.exceptions import ParseError, PermissionDenied
 from rest_framework.request import Request
 from django.contrib.auth import get_user_model
 from django.conf import settings
@@ -1118,6 +1123,15 @@ class CustomTokenObtainPairView(TokenObtainPairView):
         return response
 
 
+def _enforce_csrf(request: Request) -> None:
+    """Run Django's CSRF check on a cookie-authenticated request; raise PermissionDenied (403) on failure."""
+    check = CSRFCheck(lambda req: None)
+    check.process_request(request)
+    reason = check.process_view(request, None, (), {})
+    if reason:
+        raise PermissionDenied(f'CSRF Failed: {reason}')
+
+
 @extend_schema_view(
     post=extend_schema(
         summary="Refresh Access Token",
@@ -1154,8 +1168,12 @@ class CustomTokenRefreshView(TokenRefreshView):
         Returns:
             Response with success message
         """
+        # The refresh token is read from a cookie, so this POST is
+        # cookie-authenticated and must carry a valid CSRF token.
+        _enforce_csrf(request)
+
         refresh_token = request.COOKIES.get('refresh')
-        
+
         if not refresh_token:
             return Response(
                 {'detail': 'Refresh token not found in cookies.'},
@@ -1182,8 +1200,10 @@ class CustomTokenRefreshView(TokenRefreshView):
             )
 
             # Update refresh cookie — required because ROTATE_REFRESH_TOKENS=True
-            # issues a new refresh token each cycle and blacklists the old one.
-            # Without this the browser keeps the stale (blacklisted) refresh cookie.
+            # issues a new refresh token each cycle and, with
+            # BLACKLIST_AFTER_ROTATION=True and the token_blacklist app installed,
+            # blacklists the old one. Without this the browser keeps the stale
+            # (blacklisted) refresh cookie, which is then rejected with 401.
             if 'refresh' in response.data:
                 response.set_cookie(
                     key='refresh',
@@ -1216,15 +1236,31 @@ class CustomTokenRefreshView(TokenRefreshView):
     tags=['Authentication']
 )
 @api_view(['POST'])
-@permission_classes_decorator([permissions.IsAuthenticated])
+@authentication_classes_decorator([])
+@permission_classes_decorator([permissions.AllowAny])
 def logout(request):
     """
-    Logout user by clearing HTTP-only cookies.
-    
+    Revoke the refresh token and clear the auth cookies.
+
+    Unauthenticated on purpose so a stale or expired session can still log out.
+    The refresh token comes from the request body, else the refresh cookie.
+    Missing or invalid tokens are ignored; cookies are cleared regardless.
+
     Returns:
         Response with success message
     """
-    
+    try:
+        body = request.data if hasattr(request.data, 'get') else {}
+    except ParseError:
+        body = {}
+    raw_refresh = body.get('refresh') or request.COOKIES.get('refresh')
+    if raw_refresh and isinstance(raw_refresh, str):
+        try:
+            RefreshToken(raw_refresh).blacklist()
+        except TokenError:
+            # Expired, malformed or already blacklisted: nothing left to revoke.
+            pass
+
     response = Response(
         {'message': 'Logout successful.'},
         status=status.HTTP_200_OK
