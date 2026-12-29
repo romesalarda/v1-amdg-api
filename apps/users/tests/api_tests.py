@@ -17,6 +17,7 @@ Author: AMDG Platform Team
 Version: 1.0.0
 """
 from django.contrib.auth import get_user_model
+from django.test import override_settings
 from rest_framework.test import APITestCase, APIClient
 from rest_framework import status
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
@@ -328,6 +329,60 @@ class UserAuthenticationTestCase(APITestCase):
         client.cookies['refresh'] = self.client.cookies['refresh'].value
 
         response = client.post(self.refresh_url)
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+
+SPA_ORIGIN = 'https://app.amdgevents.co.uk'
+
+
+@override_settings(CSRF_TRUSTED_ORIGINS=[SPA_ORIGIN])
+class CsrfTokenEndpointTestCase(APITestCase):
+    """GET /api/auth/csrf/ and its use by the cookie-authenticated refresh POST."""
+
+    def setUp(self):
+        self.csrf_url = reverse('users:csrf-token')
+        self.login_url = reverse('users:token-obtain-pair')
+        self.refresh_url = reverse('users:token-refresh')
+        User.objects.create_user(email='csrf@example.com', password='TestPass123!', is_active=True)
+        self.client = APIClient(enforce_csrf_checks=True)
+        login = self.client.post(
+            self.login_url, {'email': 'csrf@example.com', 'password': 'TestPass123!'}, format='json'
+        )
+        self.assertEqual(login.status_code, status.HTTP_200_OK)
+
+    def _csrf_token(self):
+        return self.client.get(self.csrf_url).json()['csrfToken']
+
+    def test_csrf_endpoint_returns_token_and_sets_cookie(self):
+        response = self.client.get(self.csrf_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.json()['csrfToken'])
+        self.assertIn('csrftoken', response.cookies)
+
+    def test_refresh_with_csrf_header_succeeds(self):
+        token = self._csrf_token()
+
+        response = self.client.post(
+            self.refresh_url, HTTP_X_CSRFTOKEN=token, HTTP_ORIGIN=SPA_ORIGIN
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_refresh_without_csrf_header_is_forbidden(self):
+        self._csrf_token()
+
+        response = self.client.post(self.refresh_url, HTTP_ORIGIN=SPA_ORIGIN)
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_refresh_from_untrusted_origin_is_forbidden(self):
+        token = self._csrf_token()
+
+        response = self.client.post(
+            self.refresh_url, HTTP_X_CSRFTOKEN=token, HTTP_ORIGIN='https://evil.example.com'
+        )
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
