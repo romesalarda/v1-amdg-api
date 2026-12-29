@@ -302,10 +302,20 @@ IMAGEKIT_CACHEFILE_DEFAULT_CACHEFILE_STRATEGY = 'imagekit.cachefiles.strategies.
 # =============================================================================
 # CORS CONFIGURATION
 # =============================================================================
-CORS_ALLOWED_ORIGINS = get_secret(
-    "CORS_ALLOWED_ORIGINS",
-    "http://localhost:3000,http://127.0.0.1:3000"
-).split(",")
+# Origin of the SPA (e.g. https://app.amdgevents.co.uk), allowed for CORS and CSRF.
+SPA_ORIGIN = (get_secret("SPA_ORIGIN") or get_secret("FRONTEND_URL", "")).rstrip("/")
+_DEV_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000" if DEBUG else ""
+
+
+def _origin_list(name, dev_default):
+    """Comma-separated env list plus SPA_ORIGIN, without blanks or duplicates."""
+    origins = [o.strip() for o in get_secret(name, dev_default).split(",") if o.strip()]
+    if SPA_ORIGIN and SPA_ORIGIN not in origins:
+        origins.append(SPA_ORIGIN)
+    return origins
+
+
+CORS_ALLOWED_ORIGINS = _origin_list("CORS_ALLOWED_ORIGINS", _DEV_ORIGINS)
 
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_ALL_ORIGINS = get_secret("CORS_ALLOW_ALL_ORIGINS", "False") == "True"
@@ -334,10 +344,7 @@ CORS_ALLOW_METHODS = [
 # =============================================================================
 # CSRF CONFIGURATION (for cookie-based auth)
 # =============================================================================
-CSRF_TRUSTED_ORIGINS = get_secret(
-    "CSRF_TRUSTED_ORIGINS",
-    "http://localhost:3000,http://127.0.0.1:3000"
-).split(",")
+CSRF_TRUSTED_ORIGINS = _origin_list("CSRF_TRUSTED_ORIGINS", _DEV_ORIGINS)
 
 CSRF_COOKIE_HTTPONLY = False  # Allow JavaScript to read CSRF token
 CSRF_COOKIE_SECURE = not DEBUG
