@@ -19,6 +19,8 @@ Version: 1.0.0
 from django.contrib.auth import get_user_model
 from rest_framework.test import APITestCase, APIClient
 from rest_framework import status
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
+from rest_framework_simplejwt.tokens import UntypedToken
 from django.urls import reverse
 
 from django.utils.http import urlsafe_base64_encode
@@ -244,10 +246,90 @@ class UserAuthenticationTestCase(APITestCase):
         self.assertEqual(response.cookies.get('refresh').value, '')
     
     def test_logout_without_authentication(self):
-        """Test logout requires authentication."""
+        """Logout works with no credentials: 200 and cookies cleared."""
         response = self.client.post(self.logout_url)
-        
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.cookies.get('access').value, '')
+        self.assertEqual(response.cookies.get('refresh').value, '')
+
+    def test_logout_with_stale_access_cookie_and_invalid_refresh(self):
+        """A stale session (bad access cookie, junk refresh cookie) can still log out."""
+        self.client.cookies['access'] = 'not-a-jwt'
+        self.client.cookies['refresh'] = 'not-a-jwt'
+
+        response = self.client.post(self.logout_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.cookies.get('refresh').value, '')
+
+    def _login(self):
+        response = self.client.post(
+            self.login_url,
+            {'email': 'testuser@example.com', 'password': 'TestPass123!'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return response.cookies['refresh'].value
+
+    @staticmethod
+    def _is_blacklisted(raw_refresh):
+        jti = UntypedToken(raw_refresh, verify=False)['jti']
+        return BlacklistedToken.objects.filter(token__jti=jti).exists()
+
+    def test_logout_blacklists_refresh_cookie(self):
+        """Logout revokes the refresh token from the cookie."""
+        refresh = self._login()
+
+        self.assertEqual(self.client.post(self.logout_url).status_code, status.HTTP_200_OK)
+        self.assertTrue(self._is_blacklisted(refresh))
+
+        self.client.cookies['refresh'] = refresh
+        self.assertEqual(self.client.post(self.refresh_url).status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_logout_blacklists_refresh_from_body(self):
+        """Logout revokes a refresh token supplied in the request body."""
+        refresh = self._login()
+        self.client.cookies.clear()
+
+        response = self.client.post(self.logout_url, {'refresh': refresh}, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(self._is_blacklisted(refresh))
+
+    def test_refresh_rotation_blacklists_old_token(self):
+        """Refreshing rotates the token and blacklists the old one."""
+        old_refresh = self._login()
+
+        response = self.client.post(self.refresh_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertNotEqual(response.cookies['refresh'].value, old_refresh)
+        self.assertTrue(self._is_blacklisted(old_refresh))
+
+    def test_blacklisted_refresh_token_returns_401(self):
+        """Reusing a rotated (blacklisted) refresh token is rejected."""
+        old_refresh = self._login()
+        self.client.post(self.refresh_url)
+
+        self.client.cookies['refresh'] = old_refresh
+        response = self.client.post(self.refresh_url)
+
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_refresh_without_cookie_returns_401(self):
+        """No refresh cookie means 401."""
+        self.assertEqual(self.client.post(self.refresh_url).status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_refresh_without_csrf_is_rejected(self):
+        """Refresh is cookie-authenticated, so it needs a CSRF token."""
+        client = APIClient(enforce_csrf_checks=True)
+        self.client.post(self.login_url, {'email': 'testuser@example.com', 'password': 'TestPass123!'}, format='json')
+        client.cookies['refresh'] = self.client.cookies['refresh'].value
+
+        response = client.post(self.refresh_url)
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
 
 class PasswordChangeTestCase(APITestCase):
