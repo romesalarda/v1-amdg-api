@@ -2,6 +2,7 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+from channels.db import database_sync_to_async
 from channels.testing import WebsocketCommunicator
 from django.contrib.auth import get_user_model
 from django.test import TransactionTestCase
@@ -146,7 +147,7 @@ class DashboardPresenceConsumerTest(TransactionTestCase):
         communicator = self._communicator()
         connected, _ = await communicator.connect()
         self.assertTrue(connected)
-        token = str(RefreshToken.for_user(user).access_token)
+        token = str((await database_sync_to_async(RefreshToken.for_user)(user)).access_token)
         await communicator.send_json_to({
             "type": "authenticate",
             "token": token,
@@ -229,7 +230,7 @@ class DashboardPresenceConsumerTest(TransactionTestCase):
         communicator = self._communicator()
         connected, _ = await communicator.connect()
         self.assertTrue(connected)
-        token = str(RefreshToken.for_user(self.attendee).access_token)
+        token = str((await database_sync_to_async(RefreshToken.for_user)(self.attendee)).access_token)
 
         await communicator.send_json_to({
             "type": "authenticate",

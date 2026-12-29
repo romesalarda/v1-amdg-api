@@ -7,6 +7,7 @@ Covers:
 - Dual-group subscription (form_event + form_response_event broadcasts)
 - Ping/pong keepalive (inherited from base)
 """
+from channels.db import database_sync_to_async
 from django.test import TestCase, TransactionTestCase
 from django.contrib.auth import get_user_model
 from django.utils import timezone
@@ -21,8 +22,9 @@ from apps.organisations.models import Organisation
 User = get_user_model()
 
 
+@database_sync_to_async
 def _get_token(user):
-    """Generate a JWT access token for the given user."""
+    """Generate a JWT access token for the given user (awaitable: creating it writes to the DB)."""
     from rest_framework_simplejwt.tokens import RefreshToken
     return str(RefreshToken.for_user(user).access_token)
 
@@ -65,7 +67,7 @@ class EventFormConsumerTestBase(TransactionTestCase):
 
 class EventFormConsumerAuthTest(EventFormConsumerTestBase):
     async def test_staff_user_authenticates_successfully(self):
-        token = _get_token(self.owner)
+        token = await _get_token(self.owner)
         comm = self._communicator()
         connected, _ = await comm.connect()
         self.assertTrue(connected)
@@ -79,7 +81,7 @@ class EventFormConsumerAuthTest(EventFormConsumerTestBase):
         await comm.disconnect()
 
     async def test_non_staff_user_is_denied(self):
-        token = _get_token(self.intruder)
+        token = await _get_token(self.intruder)
         comm = self._communicator()
         connected, _ = await comm.connect()
         self.assertTrue(connected)
@@ -120,7 +122,7 @@ class EventFormConsumerAuthTest(EventFormConsumerTestBase):
 class EventFormConsumerBroadcastTest(EventFormConsumerTestBase):
     async def _connect_and_auth(self):
         """Connect, authenticate, and drain presence.list and user.joined. Returns communicator."""
-        token = _get_token(self.owner)
+        token = await _get_token(self.owner)
         comm = self._communicator()
         await comm.connect()
         await comm.send_json_to({'type': 'authenticate', 'token': token})
