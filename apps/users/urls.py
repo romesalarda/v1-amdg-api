@@ -9,6 +9,7 @@ Endpoints Structure:
         - POST /api/auth/login/ - Login with email/password
         - POST /api/auth/refresh/ - Refresh access token
         - POST /api/auth/logout/ - Logout and clear cookies
+        - GET /api/auth/csrf/ - Get CSRF token (body + csrftoken cookie)
         - POST /api/auth/google/authorize/ - Get Google OAuth URL
         - POST /api/auth/google/callback/ - Handle Google OAuth callback
     
@@ -50,7 +51,7 @@ from .api.viewsets import (
     CustomTokenRefreshView,
     logout,
 )
-from .api.views import health_check
+from .api.views import health_check, csrf_token
 
 # Initialize DRF router for automatic URL routing
 router = DefaultRouter()
@@ -95,6 +96,11 @@ urlpatterns = [
         'auth/logout/',
         logout,
         name='logout'
+    ),
+    path(
+        'auth/csrf/',
+        csrf_token,
+        name='csrf-token'
     ),
     
     # =============================================================================
